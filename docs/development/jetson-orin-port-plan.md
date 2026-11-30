@@ -37,6 +37,8 @@ Record revision, compiler, JetPack/L4T, CUDA, device RAM, power mode, clock poli
 
 ## Phase 2. Qualify SM87 dispatch and memory handling
 
+See the [Phase 2 qualification record](jetson-orin-sm87-qualification.md) for dispatch traces, memory headroom and fallback results.
+
 Inspect ggml/src/ggml-cuda/{CMakeLists.txt,common.cuh,ggml-cuda.cu}. Confirm the build contains SM87 device code and inspect device discovery and the actual selected kernels. Distinguish compute capability, integrated-device reporting and permitted buffer access. The CUDA backend deliberately disables one integrated-memory fast path due to reported output corruption. Keep its existing behavior unless an isolated lifetime/coherence fix passes alternating writes, reads, graph replay and repeated slot reuse on hardware.
 
 Account for weights, KV, scratch, draft state, host staging and system-available memory together. Establish a measured headroom limit before stepping context upward. Compare stock allocation first. Consider pinned staging, pool changes or cooperative dispatch only for a demonstrated bottleneck. For a cooperative kernel, check device support and resident blocks per SM at its actual shared-memory and register footprint, and fall back if the full grid cannot reside.
