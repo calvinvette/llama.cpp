@@ -16,6 +16,8 @@ At llama.cpp baseline `57577675aaefbc37119e7246f526843af2f44836`, [Inkling2 Loop
 
 ## Phase 1. Establish an unchanged server baseline
 
+See the [Phase 1 baseline record](jetson-orin-baseline.md) for the pinned build, workload and measurements.
+
 Build the pinned parent in a separate directory. Use the same switches for each candidate build. On the Orin, start with:
 
 ```sh
