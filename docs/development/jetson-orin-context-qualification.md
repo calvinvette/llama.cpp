@@ -93,6 +93,8 @@ Removing sequence 0's KV entries after its final mixed decode and before sequenc
 
 The same direct mixed-batch probe against the unmodified Phase 1 CUDA library produced identical logits and the same row-13 top-token change as the Phase 3 patched CUDA library. The mixed-batch discrepancy predates the Phase 3 partial-row fix.
 
+With `n_seq_max=3`, assigning the long-lived sequence ID 1 still produced the same error, while assigning it ID 2 matched all 21 isolated logits rows. This narrows the direct-probe failure to the sequence-ID-1 path; the cause within that path remains unidentified.
+
 This direct `libllama` probe evaluates both prompts in one `llama_process` decode batch. It then batches one token from each sequence until sequence 0 stops, after which it decodes sequence 1 alone. The HTTP server schedules and splits prompt batches before evaluating them. The probe therefore establishes an issue in the direct mixed-sequence path, while the exact matching serving trigger remains to be isolated. No production change was made because the available experiments do not identify a safe fix.
 
 CUDA Runtime capture and replay calls were traced during the serving checks. `cudaGraphLaunch` immediately following a capture submits that capture's executable. Subsequent launches of existing executables measure replay. The HTTP timing runs used the regular backend with the trace disabled.
