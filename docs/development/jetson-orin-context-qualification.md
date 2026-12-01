@@ -93,9 +93,9 @@ Removing sequence 0's KV entries after its final mixed decode and before sequenc
 
 The same direct mixed-batch probe against the unmodified Phase 1 CUDA library produced identical logits and the same row-13 top-token change as the Phase 3 patched CUDA library. The mixed-batch discrepancy predates the Phase 3 partial-row fix.
 
-With `n_seq_max=3`, assigning the long-lived sequence ID 1 still produced the same error, while assigning it ID 2 matched all 21 isolated logits rows. This narrows the direct-probe failure to the sequence-ID-1 path; the cause within that path remains unidentified.
+With `n_seq_max=3`, assigning the long-lived sequence ID 1 with neighbor ID 0 retained the error, while assigning it ID 2 matched all 21 isolated logits rows. Sequence ID 1 also matched all rows with neighbor ID 2. This narrows the issue to the ordered sequence-ID-0/1 pair; the cause remains unidentified.
 
-Repeating the sequence-ID-1 probe through the legacy `llama_decode` batch API reproduced the same row-13 error as `llama_process` with `llama_batch_ext`, so the result is not specific to the extended batch builder.
+Repeating the sequence-ID-1 probe through the legacy `llama_decode` batch API reproduced the same row-13 error as `llama_process` with `llama_batch_ext`, so the result is not specific to the extended batch builder. Reversing the insertion order of the two sequence groups made all 21 rows match exactly. Reversing only the prompt groups reduced row-13 NMSE to 0.00103, while reversing only the later paired decode tokens retained row-13 NMSE 0.474. The result depends on the initial sequence-group ordering and its subsequent decode order; it does not identify a safe production fix.
 
 This direct `libllama` probe evaluates both prompts in one `llama_process` decode batch. It then batches one token from each sequence until sequence 0 stops, after which it decodes sequence 1 alone. The HTTP server schedules and splits prompt batches before evaluating them. The probe therefore establishes an issue in the direct mixed-sequence path, while the exact matching serving trigger remains to be isolated. No production change was made because the available experiments do not identify a safe fix.
 
