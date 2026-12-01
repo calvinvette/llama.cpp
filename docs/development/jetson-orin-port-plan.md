@@ -47,6 +47,8 @@ Account for weights, KV, scratch, draft state, host staging and system-available
 
 ## Phase 3. Qualify quantized math, then tune one hot path
 
+See the [Phase 3 qualification record](jetson-orin-quant-math.md) for the CUDA row fix, independent oracle and prefill comparison.
+
 Start with ggml/src/ggml-cuda/{ggml-cuda.cu,mmq.cu,mmvq.cu,mmq-config-ampere.cuh,convert.cu,fattn.cu}. Trace MUL_MAT and routed MUL_MAT_ID separately. For Tess inspect per-expert scale application and actual GPU placement for both prefill and decode. SM87 can execute software unpacking with supported arithmetic. It has no native NVFP4/MXFP8 tensor-core path. A source checkpoint label does not determine which blocks survived conversion into the GGUF. If an encountered format lacks a legal kernel, qualify the existing conversion or CPU fallback first. For a new route specify the packed representation, scale, accumulation and output boundary.
 
 Use test-backend-ops against CPU and a small independent FP32/FP64 calculation from decoded GGUF codes/scales at the relevant shapes. Cover single-token, draft-width, large prefill and a partial tile, including multiple selected experts with distinct scales. Compare exact indexing/packing and toleranced numerical outputs. Set tolerances from the operator contract and baseline error before tuning. Compare short-sequence logits and fixed-corpus perplexity on the same GGUF.
