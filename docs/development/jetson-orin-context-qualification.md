@@ -91,6 +91,8 @@ Setting `kv_unified=true` in the direct probe reduced the maximum Qwen NMSE from
 
 Removing sequence 0's KV entries after its final mixed decode and before sequence 1 continued alone produced the same logits as the run without removal, including the row-13 error. A separate two-slot HTTP run with `--kv-unified` completed the original interleaved request pair without token divergence in either slot. Its common-token log-probability differences remained nonzero, so this does not satisfy the full-logit gate or identify a production fix.
 
+The same direct mixed-batch probe against the unmodified Phase 1 CUDA library produced identical logits and the same row-13 top-token change as the Phase 3 patched CUDA library. The mixed-batch discrepancy predates the Phase 3 partial-row fix.
+
 This direct `libllama` probe evaluates both prompts in one `llama_process` decode batch. It then batches one token from each sequence until sequence 0 stops, after which it decodes sequence 1 alone. The HTTP server schedules and splits prompt batches before evaluating them. The probe therefore establishes an issue in the direct mixed-sequence path, while the exact matching serving trigger remains to be isolated. No production change was made because the available experiments do not identify a safe fix.
 
 CUDA Runtime capture and replay calls were traced during the serving checks. `cudaGraphLaunch` immediately following a capture submits that capture's executable. Subsequent launches of existing executables measure replay. The HTTP timing runs used the regular backend with the trace disabled.
