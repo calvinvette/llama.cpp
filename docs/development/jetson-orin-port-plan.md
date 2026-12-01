@@ -57,6 +57,8 @@ Profile a baseline request to select one costly operator. For prefill compare ex
 
 ## Phase 4. Validate context, graph replay and concurrency
 
+See the [Phase 4 context and replay record](jetson-orin-context-qualification.md) for KV quality and memory measurements, graph timing, and the unresolved mixed-batch logit tolerance failure.
+
 Use src/llama-kv-cache*.cpp, src/llama-context.cpp, ggml/src/ggml-cuda/graph.cuh and tools/server/server-{context,slot-sched}.cpp. Compare default FP16 KV to supported q8_0 K/V with the same context and Flash Attention policy. Measure memory saved, perplexity change, TTFT and generation rate. Compare graphs enabled against GGML_CUDA_DISABLE_GRAPHS=1 in a fresh process. Check replay after batch shape changes, divergent prompts, context reuse and slot release. Trace capture/update cost only if HTTP timings warrant it.
 
 Exercise two interleaved distinct prompts, shared-prefix hits and misses, a cancelled stream followed by slot reuse, and a prompt near the admitted context limit. Compare each sequence to its isolated run. Check logits within the established numerical error and investigate token divergence at close logits. Verify no cross-request tokens, stale KV or missing finish events. **Exit:** reproducible capacity and latency at one and multiple slots, measured graph benefit or a documented default, and passing serving checks.

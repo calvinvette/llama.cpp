@@ -1,0 +1,94 @@
+# Jetson AGX Orin Phase 4 context and replay qualification
+
+This run uses the Phase 1 SM87 build at `57577675aaefbc37119e7246f526843af2f44836` with the Phase 3 CUDA row fix from `795e6d63c`. The test models were the [baseline](jetson-orin-baseline.md) Tess main GGUF and Qwen3 4B Q4_K_M. All runs used the same Orin, L4T 36.4.4, CUDA 12.6.68 and MAXN power mode with dynamic GPU clocks.
+
+## Context and graph contracts
+
+- `llama-kv-cache.cpp` allocates per-layer key and value buffers in their requested types and tracks occupied cells by sequence. The SWA implementation in `llama-kv-cache-iswa.cpp` separates the full and sliding caches. The Tess context also reserves recurrent state.
+- `llama-context.cpp` requires Flash Attention for the quantized V path. The server read the same Flash Attention policy and per-slot context under both cache types, so the memory comparison uses identical reservation.
+- The CUDA backend captures after a compatible graph reaches a stable shape and rechecks properties before replay. `graph.cuh` reads `GGML_CUDA_DISABLE_GRAPHS` at process scope. The GGML graph reuse count in the server log is a different counter from CUDA graph capture.
+- `server-slot-sched.cpp` chooses free slots and can restore a prefix state from the host prompt cache. `server-context.cpp` uses the common token prefix and a compatible checkpoint to decide which positions to reuse. Slot release makes the slot available for the next request.
+
+## Measurement setup
+
+All servers requested full GPU offload, enabled Flash Attention, and reserved 4096 tokens per slot. The Phase 1 HTTP harness submitted short and long chat workloads targeting 512 prompt / 64 output tokens and 2048 prompt / 128 output tokens. Each KV, graph and slot combination used a fresh process. Each workload had a warmup followed by three measured request groups. The archived traces include individual requests and 250 ms samples from `tegrastats` and `/proc/meminfo`.
+
+Use the Phase 1 build flags with a checkout containing `795e6d63c`. The original run reused the Phase 1 binaries and pointed `LD_LIBRARY_PATH` at the separately rebuilt CUDA library from Phase 3.
+
+```sh
+"$BIN/llama-server" -m "$MODEL" -ngl 99 -fa on -ctk "$KV" -ctv "$KV" \
+  -c "$((4096 * SLOTS))" -np "$SLOTS" --host 127.0.0.1 --port 18787 --metrics -lv 4
+
+python3 scripts/bench_jetson_orin_http.py --port 18787 --slots "$SLOTS" \
+  --rounds 3 --runs 1 --prompts "$TRACE/prompts.json"
+```
+
+Use `KV=f16` or `KV=q8_0` for both caches. For the graphs-off comparison, launch the server with `GGML_CUDA_DISABLE_GRAPHS=1`. The graphs-on launches unset this variable. Tess used the Phase 1 request settings `--reasoning-effort none --reasoning-budget 0 --smoke-cap 256`.
+
+Perplexity uses the same fixed corpus as Phase 3, the stock checkout's `docs/build.md` at the pinned revision, over four 512-token chunks.
+
+```sh
+"$BIN/llama-perplexity" -m "$MODEL" -ngl 99 -fa on -ctk "$KV" -ctv "$KV" \
+  -c 512 -b 512 -ub 512 --chunks 4 -f corpus.txt
+```
+
+## Results
+
+TTFT is the median client time to the first streamed content. Prefill and decode rates are the median server rates in tokens/s per request. With two slots, both requests in each group use the same nominal prompt length and output cap.
+
+### Tess
+
+| Slots | K/V | Graphs | 512/64 TTFT (ms) | 512/64 prefill / decode | 2048/128 TTFT (ms) | 2048/128 prefill / decode | Peak RAM (MiB) |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | FP16 | On | 2136 | 305.34 / 19.95 | 6844 | 329.32 / 19.60 | 20430 |
+| 1 | FP16 | Off | 2097 | 310.43 / 17.25 | 6798 | 330.18 / 16.95 | 20334 |
+| 1 | q8_0 | On | 2067 | 304.46 / 19.63 | 6849 | 327.35 / 19.19 | 19878 |
+| 1 | q8_0 | Off | 2041 | 308.86 / 16.83 | 6773 | 330.35 / 16.52 | 19830 |
+| 2 | FP16 | On | 3713 | 164.02 / 14.16 | 13550 | 163.07 / 13.53 | 22031 |
+| 2 | FP16 | Off | 3669 | 165.66 / 12.81 | 13470 | 163.59 / 12.34 | 21807 |
+| 2 | q8_0 | On | 3675 | 162.88 / 13.95 | 13626 | 161.47 / 13.24 | 20769 |
+| 2 | q8_0 | Off | 3631 | 165.12 / 12.60 | 13501 | 162.56 / 12.05 | 20511 |
+
+At 4096 tokens per slot, the combined base and sliding CUDA KV buffers fell from 368 to 195.5 MiB per slot, a 46.9% reduction. The two-slot reservation fell from 736 to 391 MiB. Graphs increased median decode rate by 9.6% to 16.7% across these workloads. Median TTFT increased by 0.6% to 1.9% with graphs enabled. With graphs enabled and FP16 KV, two slots delivered 16.42 aggregate output tokens/s on the short workload and 11.50 on the long workload, up from 12.75 and 9.94 with one slot. The smallest sampled `MemAvailable` across Tess configurations was 8363 MiB.
+
+Fixed-corpus perplexity was 4.4815 +/- 0.30669 with FP16 and 4.5026 +/- 0.30927 with q8_0, a 0.47% increase in the point estimate over these four chunks.
+
+### Qwen3 4B Q4_K_M
+
+| Slots | K/V | Graphs | 512/64 TTFT (ms) | 512/64 prefill / decode | 2048/128 TTFT (ms) | 2048/128 prefill / decode | Peak RAM (MiB) |
+| ---: | --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | FP16 | On | 410 | 1733.13 / 37.80 | 1319 | 1703.28 / 36.02 | 6473 |
+| 1 | FP16 | Off | 392 | 1730.83 / 34.95 | 1320 | 1705.08 / 33.44 | 6378 |
+| 1 | q8_0 | On | 391 | 1618.86 / 36.63 | 1352 | 1608.58 / 33.85 | 6365 |
+| 1 | q8_0 | Off | 373 | 1651.00 / 34.00 | 1333 | 1629.31 / 31.35 | 6630 |
+| 2 | FP16 | On | 705 | 880.39 / 34.93 | 2009 | 1644.30 / 28.53 | 7296 |
+| 2 | FP16 | Off | 705 | 882.52 / 32.01 | 2003 | 1647.55 / 26.47 | 7543 |
+| 2 | q8_0 | On | 711 | 835.07 / 33.30 | 2045 | 1572.07 / 25.62 | 7120 |
+| 2 | q8_0 | Off | 709 | 837.00 / 30.43 | 2037 | 1578.06 / 23.82 | 7415 |
+
+The CUDA KV reservation fell from 576 to 306 MiB per slot (46.9%) and from 1152 to 612 MiB for two slots. Graphs increased median decode rate by 7.5% to 9.4%. With graphs enabled and FP16 KV, two slots delivered 51.00 aggregate output tokens/s on the short workload and 38.89 on the long workload, up from 30.83 and 26.42 with one slot. The smallest sampled `MemAvailable` across Qwen configurations was 22730 MiB.
+
+Fixed-corpus perplexity was 10.6830 +/- 1.11396 with FP16 and 10.6618 +/- 1.11290 with q8_0, a 0.20% decrease in the point estimate over these four chunks.
+
+## Serving and numerical checks
+
+The native `/completion` stream used raw token IDs, greedy sampling, a fixed seed and eight pre-sampling log probabilities. The client checked completion counts and the terminal stop event on every completed request. Comparisons use isolated requests under the same model, KV type and graph setting.
+
+- Submit isolated 512- and 129-token prompts with distinct first tokens. Submit them concurrently with 12 and 40 output tokens, confirm overlap in their streaming intervals and repeat with the slot assignments reversed.
+- Extend the 512-token prompt by 12 tokens and compare isolated evaluation with a same-slot prefix hit. Then submit a 205-token unrelated prompt and check that it reuses zero tokens and matches its isolated run.
+- Disconnect another stream after four tokens while its slot is still processing. Wait for the slot to become idle and run the unrelated prompt again in that slot.
+- Evaluate a 3968-token prompt and generate 12 tokens. Repeat after another request reused its slot. Test the same workload with one and two slots.
+
+The direct `libllama` probe uses both isolated token sequences and feeds the same twenty subsequent tokens in every configuration. It compares twenty-one full-vocabulary logits rows per sequence against an isolated run, once with both prompts in one shared decode batch followed by concurrent single-token batches, and once after removing sequence 0 and reusing it while sequence 1 remains resident. The comparison uses the Phase 3 per-row normalized squared error limit of `5e-4`.
+
+All 16 paired HTTP configurations completed, including both prompt orders, prefix hit and miss, stream cancellation followed by slot reuse, and near-limit prompt reuse. The isolated and reused near-limit outputs matched token-for-token. Cache misses reported zero cached prompt tokens. Prefix hits restored 512 tokens for Qwen and Tess. Cancelled streams returned their slots to idle, and the following unrelated requests matched their isolated outputs. Qwen produced a token divergence in one initial interleaved stream at position 13 when its best isolated token had log probability `-0.00031` and the concurrent stream selected a token with log probability `-4.19`. The reversed slot order did not reproduce this HTTP token divergence.
+
+The full-logit sequence-release comparison matched the isolated run exactly for both models. Mixed-batch logits did not pass the numerical gate. Maximum per-row NMSE was 0.475 for Qwen FP16 KV and 0.255 for Tess FP16 KV. The worst rows occurred immediately after the neighboring sequence stopped contributing tokens. Qwen's top token changed at that row. Disabling graph reuse had no effect. Disabling CUDA fusion reduced Qwen's maximum NMSE to 0.00422, and disabling Flash Attention reduced it to 0.00941. CPU Qwen produced the same top token but reached 0.00322 NMSE. Both remain above the Phase 3 limit. Changing the batch capacity from 1024 to 2048 did not affect Qwen's errors.
+
+This direct `libllama` probe evaluates both prompts in one `llama_process` decode batch. It then batches one token from each sequence until sequence 0 stops, after which it decodes sequence 1 alone. The HTTP server schedules and splits prompt batches before evaluating them. The probe therefore establishes an issue in the direct mixed-sequence path, while the exact matching serving trigger remains to be isolated. No production change was made because the available experiments do not identify a safe fix.
+
+CUDA Runtime capture and replay calls were traced during the serving checks. `cudaGraphLaunch` immediately following a capture submits that capture's executable. Subsequent launches of existing executables measure replay. The HTTP timing runs used the regular backend with the trace disabled.
+
+One-slot CUDA graph-on runs recorded 12 captures and 81 replay launches for Qwen, and 63 captures and 567 replays for Tess. Two-slot Qwen runs recorded 39 captures and 438 replays, and Tess recorded 315 captures and 3423 replays. The trace measured cumulative capture durations of 64 ms for two-slot Qwen and 223 ms for two-slot Tess. These counts confirm graph capture and replay through the CUDA Runtime API. The separate graphs-on/off HTTP matrix showed a repeatable decode-rate gain for both models.
+
+Raw logs, prompt fixtures and diagnostic sources are under `$HOME/jetson-orin-phase4` on the test host.
