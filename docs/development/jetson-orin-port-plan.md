@@ -1,6 +1,6 @@
 # Jetson AGX Orin plan for llama-server
 
-Target one aarch64 Jetson AGX Orin (Ampere SM87), one CUDA device, and the normal GGUF HTTP serving path. Start on JetPack 6.2 / CUDA 12.6. Qualify JetPack 7 / CUDA 13 separately when a device is available. A successful first release serves an existing dense GGUF correctly, preserves existing CUDA fallbacks, and shows what changed for a real request. Tess adds a separate mixed-format MoE and DSpark qualification. All experiments below are future work.
+Target one aarch64 Jetson AGX Orin (Ampere SM87), one CUDA device, and the normal GGUF HTTP serving path. Start on JetPack 6.2 / CUDA 12.6. Qualify JetPack 7 / CUDA 13 separately when a device is available. A successful first release serves an existing dense GGUF correctly, preserves existing CUDA fallbacks, and shows what changed for a real request. Tess adds a separate mixed-format MoE and DSpark qualification. Phases 1-5 have qualification records; Phase 6 remains future work.
 
 ## Source review and transfer decisions
 
@@ -64,6 +64,8 @@ Use src/llama-kv-cache*.cpp, src/llama-context.cpp, ggml/src/ggml-cuda/graph.cuh
 Exercise two interleaved distinct prompts, shared-prefix hits and misses, a cancelled stream followed by slot reuse, and a prompt near the admitted context limit. Compare each sequence to its isolated run. Check logits within the established numerical error and investigate token divergence at close logits. Verify no cross-request tokens, stale KV or missing finish events. **Exit:** reproducible capacity and latency at one and multiple slots, measured graph benefit or a documented default, and passing serving checks.
 
 ## Phase 5. Qualify speculation and conditional MoE work
+
+See the [Phase 5 speculation qualification record](jetson-orin-speculation-qualification.md) for repeated depth measurements, serving checks and the target-only deployment decision.
 
 Start with the implementation behind docs/speculative.md and the server's existing draft handling. Establish Tess target-only output before attaching a matching DSpark GGUF. Exercise a small draft-depth sweep including 1, 3 and 7 at short and long output lengths. Record drafted/accepted/emitted tokens, verification cost and wall time. Force or observe full acceptance, partial rejection, first-token rejection and EOS within a proposed block. Check committed tokens and subsequent state against target-only evaluation of the committed prefix. For stochastic decoding use a distributional check. Recheck streaming, cancellation, and simultaneous requests. Qualify vision with the matching projector separately if required for deployment.
 
