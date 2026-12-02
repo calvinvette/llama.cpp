@@ -118,3 +118,11 @@ CUDA Runtime capture and replay calls were traced during the serving checks. `cu
 One-slot CUDA graph-on runs recorded 12 captures and 81 replay launches for Qwen, and 63 captures and 567 replays for Tess. Two-slot Qwen runs recorded 39 captures and 438 replays, and Tess recorded 315 captures and 3423 replays. The trace measured cumulative capture durations of 64 ms for two-slot Qwen and 223 ms for two-slot Tess. These counts confirm graph capture and replay through the CUDA Runtime API. The separate graphs-on/off HTTP matrix showed a repeatable decode-rate gain for both models.
 
 Raw logs, prompt fixtures and diagnostic sources are under `$HOME/jetson-orin-phase4` on the test host.
+
+## Local sequence-ID remapping prototype
+
+On 2026-12-02, a temporary server prototype mapped public slot 0 to llama sequence 0 and public slot 1 to sequence 2, with `n_seq_max=3`. It used separate KV streams, FP16 KV, Flash Attention, batch invariance, disabled CUDA fusion, `n_batch=n_ubatch=1024`, and `-c 12288` to retain 4096 tokens per sequence. No production source was changed.
+
+The full two-slot HTTP suite passed for Qwen3.8-27B Q4_K_XL and Tess-4.5-26B NVFP4. For each model, eight comparisons covered interleaved requests in both slot orders, prefix reuse and miss, a disconnected stream followed by slot reuse, and a 3968-token prompt after slot reuse. Every comparison matched the isolated generated tokens and had zero common top-logprob delta. Prefix reuse restored 512 tokens, misses reused zero tokens, and the 3968-token requests completed with 4096 tokens per sequence. The earlier direct full-logit probes also matched all 21 rows for sequence IDs 0 and 2 on both models.
+
+This validates the remap for these two models and these FP16, no-MTP prototype settings. It does not measure throughput or qualify quantized KV, MTP, other server features, or the production context-sizing contract. In particular, the prototype increased the global context to 12288 to retain the existing per-slot capacity with three sequence IDs; the production behavior for `-c` remains unresolved.
